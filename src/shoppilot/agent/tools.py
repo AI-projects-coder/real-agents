@@ -1,19 +1,21 @@
 """Tools for the support agent (Module 5B).
 Each tool = a DECLARATION (name, description, JSON schema -> what the model sees)
           + a FUNCTION (what actually runs, with the real business rules)."""
-from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
-import json
-import math
+
 from functools import lru_cache
 
 from google.api_core.exceptions import AlreadyExists
-from google.cloud import firestore, storage
+
 from google.genai import types
 
+from google.cloud import firestore
 from shoppilot.agent.orders import ORDERS
 from shoppilot.config import get_settings
 from shoppilot.llm import embed
+
+from shoppilot.rag import store
+
 
 REFUND_WINDOW_DAYS = 30
 APPROVAL_THRESHOLD_INR = 10_000
@@ -24,9 +26,9 @@ def _db() -> firestore.Client:
     return firestore.Client(project=get_settings().project_id)
 
 
-@lru_cache
-def _gcs() -> storage.Client:
-    return storage.Client(project=get_settings().project_id)
+# @lru_cache
+# def _gcs() -> storage.Client:
+#     return storage.Client(project=get_settings().project_id)
 
 
 def _clean_id(order_id: str) -> str:
@@ -47,46 +49,42 @@ def get_ticket(ticket_id: str) -> dict:
     return {k: d.get(k) for k in ("ticket_id", "subject", "body", "category", "priority", "status", "summary")}
 
 
-@lru_cache  # built once per process; Module 6 replaces this with a real vector database
-def _policy_index() -> list[tuple[str, str, list[float]]]:
-    bucket = _gcs().bucket(f"{get_settings().project_id}-policies")
-    docs: list[tuple[str, str]] = []
+# @lru_cache  # built once per process; Module 6 replaces this with a real vector database
+# def _policy_index() -> list[tuple[str, str, list[float]]]:
+#     bucket = _gcs().bucket(f"{get_settings().project_id}-policies")
+#     docs: list[tuple[str, str]] = []
 
-    # 1. hand-written policies (Module 1)
-    for blob in bucket.list_blobs(prefix="policies/"):
-        if blob.name.endswith(".md"):
-            docs.append((blob.name, blob.download_as_text()))
+#     # 1. hand-written policies (Module 1)
+#     for blob in bucket.list_blobs(prefix="policies/"):
+#         if blob.name.endswith(".md"):
+#             docs.append((blob.name, blob.download_as_text()))
 
-    # 2. ingested chunks (Module 4): only real policies, only the NEWEST version of each source
-    latest: dict[str, tuple] = {}
-    blobs = list(bucket.list_blobs(prefix="chunks/"))
-    with ThreadPoolExecutor(max_workers=16) as pool:  # network-bound work, so threads help: 51 s -> ~5 s
-        contents = list(pool.map(lambda b: b.download_as_text(), blobs))
-    for blob, content in zip(blobs, contents):
-        rows = [json.loads(line) for line in content.splitlines() if line.strip()]
-        if not rows or "/policies/" not in rows[0]["source"]:
-            continue  # skip bulk/ test data and manual/ copies
-        src = rows[0]["source"]
-        if src not in latest or blob.updated > latest[src][0]:
-            latest[src] = (blob.updated, rows)
-    for _, rows in latest.values():
-        docs += [(r["source"], r["text"]) for r in rows]
+#     # 2. ingested chunks (Module 4): only real policies, only the NEWEST version of each source
+#     latest: dict[str, tuple] = {}
+#     blobs = list(bucket.list_blobs(prefix="chunks/"))
+#     with ThreadPoolExecutor(max_workers=16) as pool:  # network-bound work, so threads help: 51 s -> ~5 s
+#         contents = list(pool.map(lambda b: b.download_as_text(), blobs))
+#     for blob, content in zip(blobs, contents):
+#         rows = [json.loads(line) for line in content.splitlines() if line.strip()]
+#         if not rows or "/policies/" not in rows[0]["source"]:
+#             continue  # skip bulk/ test data and manual/ copies
+#         src = rows[0]["source"]
+#         if src not in latest or blob.updated > latest[src][0]:
+#             latest[src] = (blob.updated, rows)
+#     for _, rows in latest.values():
+#         docs += [(r["source"], r["text"]) for r in rows]
 
-    vectors = embed([text for _, text in docs], task_type="RETRIEVAL_DOCUMENT")
-    return [(src, text, vec) for (src, text), vec in zip(docs, vectors)]
+#     vectors = embed([text for _, text in docs], task_type="RETRIEVAL_DOCUMENT")
+#     return [(src, text, vec) for (src, text), vec in zip(docs, vectors)]
 
 
-def _cosine(a: list[float], b: list[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b))
-    return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
+# def _cosine(a: list[float], b: list[float]) -> float:
+#     dot = sum(x * y for x, y in zip(a, b))
+#     return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
 
 
 def search_policies(query: str, top_k: int = 3) -> dict:
-    q = embed([query], task_type="RETRIEVAL_QUERY")[0]  # queries and documents are embedded differently
-    scored = sorted(((_cosine(q, v), src, text) for src, text, v in _policy_index()), reverse=True)
-    return {"results": [{"score": round(s, 3), "source": src, "text": text}
-                        for s, src, text in scored[: max(1, min(int(top_k), 5))]]}
-
+    return {"results": store.search(_db(), query, k=max(1, min(int(top_k), 5)))}
 
 def create_refund_request(order_id: str, reason: str) -> dict:
     """ALL business rules are enforced HERE, in code. The model cannot bypass them."""

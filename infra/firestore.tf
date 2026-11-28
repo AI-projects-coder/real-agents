@@ -53,3 +53,19 @@ resource "google_project_iam_member" "worker_vertex" {
   role    = "roles/aiplatform.user"
   member  = google_service_account.worker.member
 }
+
+
+# Vector index for RAG (Module 6). flat = exact nearest-neighbour search.
+# dimension MUST equal store.DIMS in src/shoppilot/rag/store.py
+resource "google_firestore_index" "chunks_embedding" {
+  database   = google_firestore_database.main.name
+  collection = "chunks"
+
+  fields {
+    field_path = "embedding"
+    vector_config {
+      dimension = 768
+      flat {}
+    }
+  }
+}

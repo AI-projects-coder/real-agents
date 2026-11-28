@@ -28,6 +28,14 @@ resource "google_project_iam_member" "ingest_firestore" {
   member  = google_service_account.ingest.member
 }
 
+# Ingest (and backfill) embed chunks with Vertex AI
+resource "google_project_iam_member" "ingest_vertex" {
+  project = var.project_id
+  role    = "roles/aiplatform.user"
+  member  = google_service_account.ingest.member
+}
+
+
 # ---------- Eventarc plumbing ----------
 # GCS publishes its events through Pub/Sub, so GCS's service agent needs publisher rights
 data "google_storage_project_service_account" "gcs" {}

@@ -1,4 +1,5 @@
 """Ingest ONE document. Used by the single-file job (4A) and the backfill job (4B).
+Module 6A: chunks are embedded into the Firestore vector store, latest version of each file only.
 
 Exit 0 = success OR permanent failure (recorded). Crash = transient -> the job retries the task.
 """
@@ -13,6 +14,9 @@ from google.cloud import firestore, storage
 from shoppilot.ingest.chunking import chunk_text
 from shoppilot.ingest.extract import extract_text
 from shoppilot.logs import log
+from shoppilot.rag import store
+
+PIPELINE_VERSION = 2  # bump when chunking/embedding changes -> the backfill re-indexes everything
 
 
 def doc_id_for(bucket: str, name: str, generation: str) -> str:
@@ -37,7 +41,8 @@ def ingest_one(
     now = dt.datetime.now(dt.UTC)
 
     snap = ref.get()
-    if snap.exists and snap.get("status") == "done":
+    prev = snap.to_dict() if snap.exists else {}
+    if prev.get("status") == "done" and prev.get("pipeline_version") == PIPELINE_VERSION:
         log("INFO", "already ingested, skipping", doc_id=doc_id, source=source)
         return "skipped"
 
@@ -55,6 +60,14 @@ def ingest_one(
         return "failed"
     chunks = chunk_text(text)
 
+    # Version guard AFTER extraction: a broken new upload never replaces a good indexed version
+    gen = int(generation or 0)
+    if not store.claim_latest(db, source, gen, doc_id):
+        ref.set({"status": "superseded", "updated_at": now}, merge=True)
+        log("INFO", "newer version already indexed, skipping", doc_id=doc_id, source=source, generation=gen)
+        return "skipped"
+
+    # Raw chunks to GCS (cheap archive, lets us re-embed later without re-extracting)
     out_name = f"chunks/{doc_id}.jsonl"
     lines = [
         json.dumps({"doc_id": doc_id, "chunk_index": i, "source": source, "text": chunk})
@@ -64,9 +77,15 @@ def ingest_one(
         "\n".join(lines), content_type="application/jsonl"
     )
 
-    ref.set({"status": "done", "chunks": len(chunks), "chars": len(text),
-             "output": f"gs://{out_bucket}/{out_name}", "updated_at": now}, merge=True)
-    log("INFO", "ingested", doc_id=doc_id, source=source, chunks=len(chunks), attempt=attempt)
+    # Embed + index, then remove every chunk that isn't the CURRENT version of this file
+    indexed = store.write_chunks(db, source, gen, doc_id, chunks)
+    removed = store.delete_stale(db, source, keep_generation=store.current_generation(db, source))
+
+    ref.set({"status": "done", "chunks": indexed, "chars": len(text), "pipeline_version": PIPELINE_VERSION,
+             "stale_chunks_removed": removed, "output": f"gs://{out_bucket}/{out_name}",
+             "updated_at": now}, merge=True)
+    log("INFO", "ingested", doc_id=doc_id, source=source, chunks=indexed,
+        stale_removed=removed, attempt=attempt)
     return "done"
 
 
