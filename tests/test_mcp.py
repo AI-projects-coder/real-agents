@@ -22,7 +22,7 @@ def test_refund_for_someone_elses_order_is_refused(monkeypatch):
 
 def test_tool_schemas_hide_ctx():
     tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
-    assert set(tools) == {"get_order", "get_ticket", "search_policies", "create_refund_request"}
+    assert set(tools) == {"get_order", "get_ticket", "search_policies", "create_refund_request", "get_shipping_eta"}
     assert "ctx" not in tools["get_order"].input_schema["properties"]
     assert tools["get_order"].annotations.read_only_hint is True
 

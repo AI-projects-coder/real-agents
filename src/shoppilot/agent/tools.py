@@ -46,7 +46,8 @@ def get_ticket(ticket_id: str) -> dict:
     if not snap.exists:
         return {"error": f"ticket {ticket_id} not found (it may still be processing)"}
     d = snap.to_dict()
-    return {k: d.get(k) for k in ("ticket_id", "subject", "body", "category", "priority", "status", "summary")}
+    return {k: d.get(k) for k in ("ticket_id", "customer_id", "subject", "body", "category", "priority", "status", "summary")}
+
 
 
 # @lru_cache  # built once per process; Module 6 replaces this with a real vector database

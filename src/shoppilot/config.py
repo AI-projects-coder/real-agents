@@ -16,6 +16,16 @@ class Settings(BaseSettings):
     llm_location: str = "global"  # newer Gemini models are served from the global endpoint
     embedding_model: str = "gemini-embedding-2"
     mcp_url: str = ""
+        # Module 8B - client side
+    mcp_impersonate: str = ""  # laptop: mint ID tokens AS this service account (no key files!)
+    # Module 8B - server side
+    mcp_audience: str = ""  # the server's own URL = expected "aud" of ID tokens. Set -> auth ON
+    mcp_delegates: str = ""  # comma-separated service accounts allowed to act for a customer
+    mcp_dev_insecure: bool = False  # allow running with NO auth. Laptop only!
+
+    @property
+    def delegates(self) -> set[str]:
+        return {e.strip() for e in self.mcp_delegates.split(",") if e.strip()}
 
 
     @property

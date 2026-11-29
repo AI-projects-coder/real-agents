@@ -1,12 +1,14 @@
 """ShopPilot MCP server (Module 8): ONE central place for order + policy tools, usable by ANY MCP client
 (our LangGraph agent, ADK agents, Claude, IDEs...).
 
-Run locally:  uv run uvicorn shoppilot.mcp_server.server:app --port 8090
+Run locally:  MCP_DEV_INSECURE=true uv run uvicorn shoppilot.mcp_server.server:app --port 8090
 """
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse
+from mcp.server.auth.middleware.auth_context import get_access_token
+from shoppilot.mcp_server.auth import auth_kwargs, trusted_customer
 
 from shoppilot.agent import tools as biz  # business rules stay in ONE place
 from shoppilot.agent.orders import ORDERS
@@ -17,15 +19,15 @@ mcp = MCPServer(
     version="1.0.0",
     instructions="ShopPilot e-commerce tools: orders, tickets, refund requests and official policies. "
                  "Order tools only return data belonging to the calling customer.",
+      **auth_kwargs(),
 )
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 
 def _customer(ctx: Context) -> str | None:
-    """Which customer is this call for? 8A: a header set by the calling agent (dev only!).
-    8B: only accepted from AUTHENTICATED, allow-listed callers."""
-    return (ctx.headers or {}).get("x-customer-id")
+    """Which customer is this call for? The header is only a CLAIM: trusted_customer() decides (8B)."""
+    return trusted_customer((ctx.headers or {}).get("x-customer-id"), get_access_token())
 
 
 def _owns(ctx: Context, order_id: str) -> bool:
@@ -34,7 +36,10 @@ def _owns(ctx: Context, order_id: str) -> bool:
 
 
 def _audit(ctx: Context, tool: str, **args) -> None:
-    log("INFO", "mcp tool call", tool=tool, customer=_customer(ctx), request_id=ctx.request_id, **args)
+    caller = get_access_token()
+    log("INFO", "mcp tool call", tool=tool, caller=caller.client_id if caller else None,
+        customer=_customer(ctx), request_id=ctx.request_id, **args)
+
 
 
 @mcp.tool(annotations=READ_ONLY)

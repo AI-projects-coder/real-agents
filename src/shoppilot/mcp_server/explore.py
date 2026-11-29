@@ -8,10 +8,11 @@ import sys
 import httpx2
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from shoppilot.agent.mcp_tools import _auth_headers
 
 
 async def main(url: str, customer: str) -> None:
-    async with httpx2.AsyncClient(headers={"X-Customer-Id": customer}, timeout=30) as http:
+    async with httpx2.AsyncClient(headers={**_auth_headers(url), "X-Customer-Id": customer}, timeout=30) as http:
         async with streamable_http_client(url, http_client=http) as (read, write):
             async with ClientSession(read, write) as session:
                 init = await session.initialize()
