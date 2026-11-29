@@ -2,7 +2,7 @@
 Each tool = a DECLARATION (name, description, JSON schema -> what the model sees)
           + a FUNCTION (what actually runs, with the real business rules)."""
 import datetime as dt
-
+import os
 from functools import lru_cache
 
 from google.api_core.exceptions import AlreadyExists
@@ -12,7 +12,6 @@ from google.genai import types
 from google.cloud import firestore
 from shoppilot.agent.orders import ORDERS
 from shoppilot.config import get_settings
-from shoppilot.llm import embed
 
 from shoppilot.rag import retrieve
 

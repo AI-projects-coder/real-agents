@@ -85,3 +85,10 @@ def test_model_failure_rolls_back_turn(monkeypatch):
     answer = loop.run_turn(history, "hello", verbose=False)
     assert "try again" in answer
     assert len(history) == 1  # the failed turn was removed; earlier memory is kept
+    
+def test_search_policies_formats_hits(monkeypatch):
+    hit = {"source": "gs://b/policies/returns-policy.md", "chunk_index": 0, "relevance": 0.9, "text": "15 days"}
+    monkeypatch.setattr(tools.retrieve, "search", lambda db, q, k: [hit])
+    result = tools.execute("search_policies", {"query": "electronics return window"})
+    assert "error" not in result, result
+    assert result["results"][0]["source"] == "returns-policy.md"

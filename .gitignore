@@ -4,3 +4,4 @@ __pycache__/
 *.tfstate*
 .terraform/
 *.json.key
+.data/
