@@ -10,6 +10,8 @@ resource "google_project_service" "apis" {
     "eventarc.googleapis.com",
     "cloudscheduler.googleapis.com",
     "aiplatform.googleapis.com",
+    "discoveryengine.googleapis.com", # Vertex AI Ranking API (Module 6B reranking)
+
 
   ])
   service            = each.value

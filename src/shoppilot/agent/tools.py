@@ -14,7 +14,8 @@ from shoppilot.agent.orders import ORDERS
 from shoppilot.config import get_settings
 from shoppilot.llm import embed
 
-from shoppilot.rag import store
+from shoppilot.rag import retrieve
+
 
 
 REFUND_WINDOW_DAYS = 30
@@ -84,7 +85,13 @@ def get_ticket(ticket_id: str) -> dict:
 
 
 def search_policies(query: str, top_k: int = 3) -> dict:
-    return {"results": store.search(_db(), query, k=max(1, min(int(top_k), 5)))}
+    hits = retrieve.search(_db(), query, k=max(1, min(int(top_k), 5)))
+    if not hits:  # the reranker found nothing relevant -> make "I don't know" the easy, correct path
+        return {"results": [], "note": "No relevant policy found. Do not guess: tell the customer you "
+                                       "don't have that information and offer a human agent."}
+    return {"results": [{"source": os.path.basename(h["source"]), "relevance": h.get("relevance"),
+                         "text": h["text"]} for h in hits]}
+
 
 def create_refund_request(order_id: str, reason: str) -> dict:
     """ALL business rules are enforced HERE, in code. The model cannot bypass them."""

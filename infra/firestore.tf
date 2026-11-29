@@ -62,6 +62,10 @@ resource "google_firestore_index" "chunks_embedding" {
   collection = "chunks"
 
   fields {
+    field_path = "__name__" # Firestore adds this to every composite index; declare it or plan never settles
+    order      = "ASCENDING"
+  }
+  fields {
     field_path = "embedding"
     vector_config {
       dimension = 768
@@ -69,3 +73,4 @@ resource "google_firestore_index" "chunks_embedding" {
     }
   }
 }
+
