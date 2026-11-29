@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     llm_model: str = "gemini-3.8-flash"
     llm_location: str = "global"  # newer Gemini models are served from the global endpoint
     embedding_model: str = "gemini-embedding-2"
+    mcp_url: str = ""
 
 
     @property

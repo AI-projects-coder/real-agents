@@ -18,6 +18,8 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
+from shoppilot.agent.mcp_tools import load_mcp_tools
+
 
 from shoppilot.agent import memory
 from shoppilot.agent import tools as biz  # the business rules stay where they are
@@ -75,15 +77,23 @@ def remember_fact(fact: str, config: RunnableConfig) -> dict:
     return memory.save(customer_id, fact)
 
 
-TOOLS = [get_order, get_ticket, search_policies, create_refund_request, remember_fact]
+LOCAL_TOOLS = [get_order, get_ticket, search_policies, create_refund_request, remember_fact]
 
 
-def make_llm():
+def load_tools() -> list:
+    """MCP_URL set -> business tools come from the central MCP server (memory stays local: it is agent-specific).
+    Not set -> the in-process tools (unit tests, offline development)."""
+    url = get_settings().mcp_url
+    return [*load_mcp_tools(url), remember_fact] if url else LOCAL_TOOLS
+
+
+def make_llm(tools: list):
     s = get_settings()
     return ChatGoogleGenerativeAI(
         model=s.llm_model, vertexai=True, project=s.project_id, location=s.llm_location,
         temperature=0, thinking_level="low", timeout=60, max_retries=2,
-    ).bind_tools(TOOLS)
+    ).bind_tools(tools)
+
 
 
 @lru_cache
@@ -127,9 +137,11 @@ def system_prompt(state: State, customer_id: str | None) -> str:
     return "\n\n".join(parts)
 
 
-def build_graph(llm=None, summarizer=None, checkpointer=None):
-    """llm and summarizer are injectable -> tests pass fake models."""
-    model = llm or make_llm()
+def build_graph(llm=None, summarizer=None, checkpointer=None, tools=None):
+    """llm, summarizer and tools are injectable -> tests pass fakes."""
+    tools = tools or load_tools()
+    model = llm or make_llm(tools)
+
 
     def agent(state: State, config: RunnableConfig) -> dict:
         window = trim_messages(state["messages"], max_tokens=MAX_CONTEXT_TOKENS, strategy="last",
@@ -153,7 +165,7 @@ def build_graph(llm=None, summarizer=None, checkpointer=None):
 
     g = StateGraph(State)
     g.add_node("agent", agent)
-    g.add_node("tools", ToolNode(TOOLS))
+    g.add_node("tools", ToolNode(tools))
     g.add_node("summarize", summarize)
     g.add_edge(START, "agent")
     g.add_conditional_edges("agent", route, ["tools", "summarize", END])
