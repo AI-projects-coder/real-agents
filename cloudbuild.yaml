@@ -104,7 +104,7 @@ steps:
         URL=https://shoppilot-mcp-$PROJECT_NUMBER.${_REGION}.run.app
         CODE=$$(curl -s -o /dev/null -w "%{http_code}" "$$URL/health")
         if [ "$$CODE" != "403" ] && [ "$$CODE" != "401" ]; then echo "MCP SERVER IS NOT PRIVATE (got $$CODE)"; exit 1; fi
-        TOKEN=$$(gcloud auth print-identity-token --audiences="$$URL")
+        TOKEN=$$(curl -sf -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=$$URL")
         curl -sf -H "Authorization: Bearer $$TOKEN" "$$URL/health" || (echo "MCP SMOKE TEST FAILED" && exit 1)
 
 
