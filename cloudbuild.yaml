@@ -84,5 +84,28 @@ steps:
       - shoppilot-backfill
       - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/api:$SHORT_SHA
       - --region=${_REGION}
+  # 9. MCP server: update the image only (config owned by Terraform)
+  - id: deploy-mcp
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - shoppilot-mcp
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/api:$SHORT_SHA
+      - --region=${_REGION}
+  # 10. Security regression test: anonymous MUST be refused; CI's own identity MUST get in
+  - id: smoke-test-mcp
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        URL=https://shoppilot-mcp-$PROJECT_NUMBER.${_REGION}.run.app
+        CODE=$$(curl -s -o /dev/null -w "%{http_code}" "$$URL/health")
+        if [ "$$CODE" != "403" ] && [ "$$CODE" != "401" ]; then echo "MCP SERVER IS NOT PRIVATE (got $$CODE)"; exit 1; fi
+        TOKEN=$$(gcloud auth print-identity-token --audiences="$$URL")
+        curl -sf -H "Authorization: Bearer $$TOKEN" "$$URL/health" || (echo "MCP SMOKE TEST FAILED" && exit 1)
+
 
 
