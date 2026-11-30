@@ -131,3 +131,11 @@ output "agent_sa" {
 output "ops_sa" {
   value = google_service_account.ops.email
 }
+
+# Cloud Build can't get ID tokens from its metadata server -> it mints one via the IAM Credentials API,
+# which requires Token Creator on ITSELF
+resource "google_service_account_iam_member" "build_mints_own_id_token" {
+  service_account_id = google_service_account.build.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = google_service_account.build.member
+}
