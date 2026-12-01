@@ -18,4 +18,9 @@ variable "mcp_image" {
   description = "Initial image for the MCP server (must already contain shoppilot.mcp_server). CI updates it afterwards."
 }
 
+variable "returns_image" {
+  type        = string
+  description = "Initial image for the returns agent (built from returns_agent/). CI updates it afterwards."
+}
+
 

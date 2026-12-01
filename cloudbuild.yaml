@@ -123,6 +123,31 @@ steps:
     name: gcr.io/cloud-builders/docker
     args: ["push", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/returns:$SHORT_SHA"]
 
+    # 12. Deploy the returns agent (image only; config owned by Terraform)
+  - id: deploy-returns
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - shoppilot-returns
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/returns:$SHORT_SHA
+      - --region=${_REGION}
+  # 13. Private? Healthy? Serving the right agent card?
+  - id: smoke-test-returns
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        URL=https://shoppilot-returns-$PROJECT_NUMBER.${_REGION}.run.app
+        CODE=$$(curl -s -o /dev/null -w "%{http_code}" "$$URL/.well-known/agent-card.json")
+        if [ "$$CODE" != "403" ] && [ "$$CODE" != "401" ]; then echo "RETURNS AGENT IS NOT PRIVATE (got $$CODE)"; exit 1; fi
+        TOKEN=$$(gcloud auth print-identity-token --impersonate-service-account=shoppilot-build@$PROJECT_ID.iam.gserviceaccount.com --audiences="$$URL" --include-email)
+        [ -n "$$TOKEN" ] || { echo "COULD NOT MINT ID TOKEN"; exit 1; }
+        curl -sf -H "Authorization: Bearer $$TOKEN" "$$URL/.well-known/agent-card.json" | grep -q '"name":"returns_agent"' || { echo "RETURNS SMOKE TEST FAILED"; exit 1; }
+
+
 
 
 

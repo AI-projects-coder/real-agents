@@ -68,9 +68,10 @@ resource "google_cloud_run_v2_service" "mcp" {
         value = local.mcp_url
       }
       env {
-        name  = "MCP_DELEGATES" # ONLY the support agent may say "I act for customer X"
-        value = google_service_account.agent.email
+        name  = "MCP_DELEGATES" # ONLY these agents may say "I act for customer X"
+        value = join(",", [google_service_account.agent.email, google_service_account.returns.email])
       }
+
       resources {
         limits = {
           cpu    = "1"
@@ -94,9 +95,10 @@ resource "google_cloud_run_v2_service" "mcp" {
 # --- who may CALL it (layer 1: Cloud Run IAM) ------------------------------------------------------
 resource "google_cloud_run_v2_service_iam_member" "mcp_invokers" {
   for_each = {
-    agent = google_service_account.agent.member
-    ops   = google_service_account.ops.member
-    build = google_service_account.build.member # CI smoke test
+    agent   = google_service_account.agent.member
+    returns = google_service_account.returns.member # 9C: the returns agent calls the same tools
+    ops     = google_service_account.ops.member
+    build   = google_service_account.build.member # CI smoke test
   }
   name     = google_cloud_run_v2_service.mcp.name
   location = google_cloud_run_v2_service.mcp.location
