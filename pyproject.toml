@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "a2a-sdk>=1.4",
     "fastapi>=0.163.1",
     "google-auth>=2.62.2",
     "google-cloud-firestore>=2.34.1",

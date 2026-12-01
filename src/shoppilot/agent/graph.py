@@ -19,6 +19,7 @@ from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 from shoppilot.agent.mcp_tools import load_mcp_tools
+from shoppilot.agent.a2a_tools import load_a2a_agent
 
 
 from shoppilot.agent import memory
@@ -83,8 +84,17 @@ LOCAL_TOOLS = [get_order, get_ticket, search_policies, create_refund_request, re
 def load_tools() -> list:
     """MCP_URL set -> business tools come from the central MCP server (memory stays local: it is agent-specific).
     Not set -> the in-process tools (unit tests, offline development)."""
-    url = get_settings().mcp_url
-    return [*load_mcp_tools(url), remember_fact] if url else LOCAL_TOOLS
+    s = get_settings()
+    tools = [*load_mcp_tools(s.mcp_url), remember_fact] if s.mcp_url else list(LOCAL_TOOLS)
+    if s.returns_agent_url:  # 9B: the RETURNS TEAM owns refunds -> we delegate instead of doing it ourselves
+        tools = [t for t in tools if t.name != "create_refund_request"] + [load_a2a_agent(s.returns_agent_url)]
+    return tools
+
+
+DELEGATION_RULES = """Returns and refunds are handled by the returns specialist agent: call ask_returns_agent with
+a complete request (order number, reason, PIN code if given) and relay its answer faithfully, including any
+question it asks the customer. Do not promise refund outcomes yourself."""
+
 
 
 def make_llm(tools: list):
@@ -129,6 +139,8 @@ def transcript(messages: list) -> str:
 
 def system_prompt(state: State, customer_id: str | None) -> str:
     parts = [SYSTEM, MEMORY_RULES]
+    if get_settings().returns_agent_url:
+        parts.append(DELEGATION_RULES)
     if customer_id:
         facts = memory.load(customer_id)
         parts.append("Known facts about this customer:\n" + ("\n".join(f"- {f}" for f in facts) or "- (none yet)"))

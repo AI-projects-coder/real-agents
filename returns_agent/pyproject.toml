@@ -5,6 +5,7 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "a2a-sdk>=1.4",
     "google-adk[a2a,mcp]>=2.15.1",
     "google-auth>=2.63.1",
     "requests>=2.34.2",

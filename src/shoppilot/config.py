@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     mcp_audience: str = ""  # the server's own URL = expected "aud" of ID tokens. Set -> auth ON
     mcp_delegates: str = ""  # comma-separated service accounts allowed to act for a customer
     mcp_dev_insecure: bool = False  # allow running with NO auth. Laptop only!
+    # Module 9B
+    returns_agent_url: str = ""  # e.g. http://localhost:8001 -> returns/refunds are delegated over A2A
+
 
     @property
     def delegates(self) -> set[str]:

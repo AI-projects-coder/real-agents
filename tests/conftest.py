@@ -15,6 +15,7 @@ def hermetic_settings(monkeypatch):
     monkeypatch.setenv("MCP_URL", "")
     monkeypatch.setenv("MCP_AUDIENCE", "")
     monkeypatch.setenv("MCP_IMPERSONATE", "")
+    monkeypatch.setenv("RETURNS_AGENT_URL", "")
     monkeypatch.setenv("PROJECT_ID", os.environ.get("PROJECT_ID", "test-project"))
     get_settings.cache_clear()
     yield

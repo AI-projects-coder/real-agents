@@ -1780,6 +1780,7 @@ name = "shoppilot-returns"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "a2a-sdk" },
     { name = "google-adk", extra = ["a2a", "mcp"] },
     { name = "google-auth" },
     { name = "requests" },
@@ -1792,6 +1793,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "a2a-sdk", specifier = ">=1.4" },
     { name = "google-adk", extras = ["a2a", "mcp"], specifier = ">=2.15.1" },
     { name = "google-auth", specifier = ">=2.63.1" },
     { name = "requests", specifier = ">=2.34.2" },
