@@ -13,6 +13,13 @@ steps:
     name: ghcr.io/astral-sh/uv:0.12.1-python3.12-trixie-slim
     entrypoint: sh
     args: ["-c", "uv sync --frozen && uv run pytest -q"]
+  # 1b. Returns agent tests (separate project, separate environment). Either suite failing stops everything.
+  - id: test-returns
+    name: ghcr.io/astral-sh/uv:0.12.1-python3.12-trixie-slim
+    dir: returns_agent
+    entrypoint: sh
+    args: ["-c", "uv sync --frozen && uv run pytest -q"]
+
 
   # 2. Build the image, tagged with the exact commit SHA.
   - id: build
@@ -107,6 +114,15 @@ steps:
         TOKEN=$$(gcloud auth print-identity-token --impersonate-service-account=shoppilot-build@$PROJECT_ID.iam.gserviceaccount.com --audiences="$$URL" --include-email)
         [ -n "$$TOKEN" ] || { echo "COULD NOT MINT ID TOKEN"; exit 1; }
         curl -sf -H "Authorization: Bearer $$TOKEN" "$$URL/health" || (echo "MCP SMOKE TEST FAILED" && exit 1)
+        
+  # 11. Returns agent image: its OWN build context (returns_agent/), its own image name
+  - id: build-returns
+    name: gcr.io/cloud-builders/docker
+    args: ["build", "-t", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/returns:$SHORT_SHA", "returns_agent"]
+  - id: push-returns
+    name: gcr.io/cloud-builders/docker
+    args: ["push", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/returns:$SHORT_SHA"]
+
 
 
 

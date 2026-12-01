@@ -1,0 +1,7 @@
+.venv
+.env
+**/.adk
+**/__pycache__
+.pytest_cache
+tests
+Dockerfile
