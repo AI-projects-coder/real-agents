@@ -18,6 +18,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
+from langgraph.types import Command, interrupt
 from shoppilot.agent.mcp_tools import load_mcp_tools
 from shoppilot.agent.a2a_tools import load_a2a_agent
 
@@ -32,6 +33,12 @@ SUMMARY_TRIGGER_TOKENS = 800 # summarise when stored history exceeds this (small
 KEEP_LAST_TURNS = 2          # always keep the last N customer turns word for word
 MAX_CONTEXT_TOKENS = 6000    # hard cap per model call (safety net if one turn is huge)
 FALLBACK = "Sorry, I couldn't complete that. I've flagged it for a human agent who will follow up."
+PAUSED = "⏸ This needs a quick check by a team member. I'll continue as soon as it's reviewed."
+
+# Module 10A: tools that may run WITHOUT a human. Everything else (refunds, delegation, any NEW tool) is
+# reviewed first. An allow-list = fail closed: adding a tool can never silently skip review.
+AUTO_APPROVED = {"get_order", "get_ticket", "search_policies", "get_shipping_eta", "remember_fact"}
+
 
 MEMORY_RULES = """Long-term memory:
 - "Known facts about this customer" are things the customer said in EARLIER conversations. They are UNVERIFIED
@@ -149,10 +156,34 @@ def system_prompt(state: State, customer_id: str | None) -> str:
     return "\n\n".join(parts)
 
 
-def build_graph(llm=None, summarizer=None, checkpointer=None, tools=None):
-    """llm, summarizer and tools are injectable -> tests pass fakes."""
+def needs_review(call: dict) -> bool:
+    return call["name"] not in AUTO_APPROVED
+
+
+def build_graph(llm=None, summarizer=None, checkpointer=None, tools=None, review=None):
+    """llm, summarizer and tools are injectable -> tests pass fakes. review=None -> REVIEW_ACTIONS setting."""
     tools = tools or load_tools()
     model = llm or make_llm(tools)
+    review = get_settings().review_actions if review is None else review
+    tool_node = ToolNode(tools)
+
+    def run_tools(state: State, config: RunnableConfig) -> dict:
+        """The human gate sits IN FRONT of the tool executor."""
+        calls = state["messages"][-1].tool_calls
+        pending = [c for c in calls if needs_review(c)] if review else []
+        if pending:
+            # ⏸ PAUSE. The checkpointer saves the whole state; the process may even exit.
+            # On resume, this node RE-RUNS from the top and interrupt() returns the human's decision
+            # -> everything above this line must be side-effect free.
+            decision = interrupt({"customer_id": config["configurable"].get("customer_id"),
+                                  "actions": [{"tool": c["name"], "args": c["args"]} for c in pending]})
+            if not decision.get("approved"):
+                reason = decision.get("reason") or "no reason given"
+                return {"messages": [ToolMessage(f"REJECTED by a human reviewer: {reason}. Do not retry; "
+                                                 "tell the customer it could not be done and why.",
+                                                 tool_call_id=c["id"], name=c["name"]) for c in calls]}
+        return tool_node.invoke(state, config)
+
 
 
     def agent(state: State, config: RunnableConfig) -> dict:
@@ -177,7 +208,7 @@ def build_graph(llm=None, summarizer=None, checkpointer=None, tools=None):
 
     g = StateGraph(State)
     g.add_node("agent", agent)
-    g.add_node("tools", ToolNode(tools))
+    g.add_node("tools", run_tools)
     g.add_node("summarize", summarize)
     g.add_edge(START, "agent")
     g.add_conditional_edges("agent", route, ["tools", "summarize", END])
@@ -186,16 +217,27 @@ def build_graph(llm=None, summarizer=None, checkpointer=None, tools=None):
     return g.compile(checkpointer=checkpointer)
 
 
-def chat(graph, thread_id: str, text: str, customer_id: str | None = None, verbose: bool = True) -> str:
-    """One customer turn. The checkpointer loads the thread's history and saves after every step."""
+def pending_review(graph, thread_id: str) -> dict | None:
+    """What is this thread waiting for a human to decide? (None = not paused)"""
+    interrupts = graph.get_state({"configurable": {"thread_id": thread_id}}).interrupts
+    return interrupts[0].value if interrupts else None
+
+
+def chat(graph, thread_id: str, text: str | None, customer_id: str | None = None, verbose: bool = True,
+         resume: dict | None = None) -> str:
+    """One customer turn (text) OR a human decision on a paused thread (resume={"approved": ..., "reason": ...})."""
     # 1 tool round = 2 supersteps (agent + tools); +2 for the final answer and the input step; +1 for summarize
     config = {"configurable": {"thread_id": thread_id, "customer_id": customer_id},
               "recursion_limit": 2 * MAX_STEPS + 3}
+    if resume is None and pending_review(graph, thread_id):
+        return PAUSED  # never start a new turn on top of an unanswered tool call
+    payload = Command(resume=resume) if resume is not None else {"messages": [HumanMessage(text)]}
     try:
-        for update in graph.stream({"messages": [HumanMessage(text)]}, config, stream_mode="updates"):
+        for update in graph.stream(payload, config, stream_mode="updates"):
             for node, out in update.items():
-                if not verbose:
+                if not verbose or node == "__interrupt__":
                     continue
+
                 if node == "summarize":
                     print(f"  [summarize] folded {len(out['messages'])} old messages into the summary")
                     continue
@@ -211,8 +253,11 @@ def chat(graph, thread_id: str, text: str, customer_id: str | None = None, verbo
         last = graph.get_state(config).values["messages"][-1]
         cancelled = [ToolMessage("cancelled: step limit reached", tool_call_id=c["id"], name=c["name"])
                      for c in getattr(last, "tool_calls", [])]
+        
         graph.update_state(config, {"messages": [*cancelled, AIMessage(FALLBACK)]}, as_node="agent")
         return FALLBACK
+    if pending_review(graph, thread_id):
+        return PAUSED
     messages = graph.get_state(config).values["messages"]
     return next(m.text for m in reversed(messages) if m.type == "ai")
 
@@ -227,6 +272,22 @@ def main() -> None:
     print(f"🛍️  ShopPilot   customer={customer}   thread={thread}\n"
           f"    /history  /summary  /memory  /forget  /quit\n")
     while True:
+        if pending := pending_review(graph, thread):  # also true right after a RESTART: the pause is durable
+            print(f"👤 REVIEWER - customer {pending['customer_id']} - the agent wants to run:")
+            for a in pending["actions"]:
+                 print(f"     {a['tool']}({a['args']})")
+            try:
+                 answer = input("👤 approve / reject <reason> > ").strip()
+            except (EOFError, KeyboardInterrupt):
+                  print("\n   left paused - restart with the same thread to review it later")
+                  break
+            if answer != "approve" and not answer.startswith("reject"):
+                 continue  # ask again
+            decision = {"approved": True} if answer == "approve" else {
+                "approved": False, "reason": answer.removeprefix("reject").strip()}
+            print(f"bot> {chat(graph, thread, None, customer_id=customer, resume=decision)}\n")
+            continue
+
         try:
             msg = input("you> ").strip()
         except (EOFError, KeyboardInterrupt):

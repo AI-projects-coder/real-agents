@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     mcp_dev_insecure: bool = False  # allow running with NO auth. Laptop only!
     # Module 9B
     returns_agent_url: str = ""  # e.g. http://localhost:8001 -> returns/refunds are delegated over A2A
+    # Module 10A
+    review_actions: bool = False  # true -> refunds/delegation pause for a human reviewer before they run
+
 
 
     @property
